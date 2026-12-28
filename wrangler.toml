@@ -1,0 +1,8 @@
+name = "site-checklist"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "site-checklist-db"
+database_id = "4dadc49e-e85e-41a9-834f-2357c77dc666"
