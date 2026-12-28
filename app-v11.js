@@ -245,7 +245,7 @@ function itemCard(p, it) {
     const head = `<tr>${cols.map((c) => `<th style="text-align:right;padding:6px 8px;font-size:.72rem;color:var(--muted);border-bottom:1px solid #e3e7ec;white-space:nowrap">${esc(c)}</th>`).join("")}</tr>`;
     const body = rows.map((r) => {
       const cells = [r.a, r.b, r.c];
-      return `<tr>${cells.slice(0, cols.length).map((c, i) => `<td style="padding:7px 8px;border-bottom:1px solid #eef1f4;vertical-align:top;font-size:.82rem;line-height:1.5;${i === 0 ? "font-weight:700;" : ""}">${esc(String(c == null ? "" : c))}${i === cols.length - 1 && r.tbc ? ' <b style="color:var(--amber)">†</b>' : ""}</td>`).join("")}</tr>`;
+      return `<tr>${cells.slice(0, cols.length).map((c, i) => `<td style="padding:7px 8px;border-bottom:1px solid #eef1f4;vertical-align:top;font-size:.82rem;line-height:1.5;${i === 0 ? "font-weight:700;" : ""}">${esc(String(c == null ? "" : c))}${i === 0 && r.tbc ? ' <b style="color:var(--amber)">†</b>' : ""}</td>`).join("")}</tr>`;
     }).join("");
     return `<div class="kv"><h4>${esc(title)}</h4>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">${head}${body}</table></div>
@@ -278,7 +278,7 @@ function itemCard(p, it) {
       ${kv("وحدة المحاسبة", it.unit)}${kv("الدفعة على إيه", it.pay)}${kv("اللي مش بيتحسب", it.notCounted)}
       ${kv("شرط الانتقال للبند اللي بعده", it.gate)}
       ${kv("الكود/المواصفة", it.code)}${kv("حالة الكود", it.codeStatus)}${kv("ملاحظة المصطلح", it.termNote)}
-      ${tableBlock("أرقام الكود", it.refs, ["الاشتراط", "القيمة", "الكود"], it.refsNote)}
+      ${tableBlock("أرقام الكود", it.refs, ["الكود", "المعلومة"], it.refsNote)}
       ${tableBlock("قاموس المصطلحات", it.terms, ["المصطلح", "المعنى"])}
       <div class="ctrl">
         <label class="toggle grow"><input type="checkbox" data-done="${it.no}" ${st.done ? "checked" : ""}><span>اتنفذ</span></label>
