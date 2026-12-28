@@ -43,10 +43,19 @@ function applyTheme(id) {
 
 function toast(msg) {
   const t = $("#toast");
-  t.innerHTML = "<div>" + esc(msg) + "</div>";
-  t.hidden = false;
+  if (!t) return;
+  t.style.cssText = "position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 64px);bottom:auto;height:auto;z-index:60;display:flex;justify-content:center;align-items:flex-start;pointer-events:none";
+  t.innerHTML = '<div style="background:#16211f;color:#fff;padding:10px 16px;border-radius:999px;font-size:.86rem;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:90%">' + esc(msg) + "</div>";
   clearTimeout(t._h);
-  t._h = setTimeout(() => (t.hidden = true), 2600);
+  t._h = setTimeout(hideToast, 2000);
+}
+
+function hideToast() {
+  const t = $("#toast");
+  if (!t) return;
+  clearTimeout(t._h);
+  t.innerHTML = "";
+  t.style.display = "none";
 }
 
 async function api(path, method, body) {
@@ -281,6 +290,7 @@ function itemCard(p, it) {
       ${tableBlock("أرقام الكود", it.refs, ["الكود", "المعلومة"], it.refsNote)}
       ${tableBlock(it.openNotesTitle, it.openNotes, ["البند", "الحالة"], it.openNotesSub)}
       ${tableBlock("قاموس المصطلحات", it.terms, ["المصطلح", "المعنى"])}
+      <div class="row" style="margin-bottom:6px"><button class="btn ghost" data-itemedit="${it.no}" style="padding:6px 12px;font-size:.78rem">✏️ تعديل البند</button></div>
       <div class="ctrl">
         <label class="toggle grow"><input type="checkbox" data-done="${it.no}" ${st.done ? "checked" : ""}><span>اتنفذ</span></label>
         <input class="input grow" type="date" data-date="done" data-no="${it.no}" value="${st.done_at || ""}" style="max-width:170px">
@@ -663,9 +673,59 @@ function bindAuth() {
   };
 }
 
+function openItemEdit(p, no) {
+  const it = byNo[no]; const st = stateOf(p, no) || {};
+  const m = sheet(`<h3>تعديل البند ${no} — ${esc(it.ar)}</h3>
+    <div class="row" style="margin-top:12px;gap:12px">
+      <label class="toggle grow"><input type="checkbox" id="ieDone" ${st.done ? "checked" : ""}><span>اتنفذ</span></label>
+      <input class="input" type="date" id="ieDoneAt" value="${st.done_at || ""}" style="max-width:150px">
+    </div>
+    <div class="row" style="margin-top:8px;gap:12px">
+      <label class="toggle grow"><input type="checkbox" id="ieInsp" ${st.inspected ? "checked" : ""}><span>اتستلم</span></label>
+      <input class="input" type="date" id="ieInspAt" value="${st.inspected_at || ""}" style="max-width:150px">
+    </div>
+    <label class="field" style="margin-top:10px"><span>التاريخ المستهدف</span>
+      <input class="input" type="date" id="ieTarget" value="${st.target_date || ""}"></label>
+    <label class="field"><span>ملاحظات</span>
+      <textarea class="input" id="ieNotes" rows="4">${esc(st.notes || "")}</textarea></label>
+    <div class="row"><button class="btn ghost" id="ieCancel">إلغاء</button><button class="btn primary" style="flex:1" id="ieSave">حفظ</button></div>
+    <button class="btn ghost" id="ieClear" style="margin-top:10px;width:100%;color:var(--danger);border-color:var(--danger)">مسح بيانات البند</button>`);
+  $("#ieCancel", m).onclick = () => m.remove();
+  const grab = () => ({
+    done: $("#ieDone", m).checked, doneAt: $("#ieDoneAt", m).value || null,
+    inspected: $("#ieInsp", m).checked, inspectedAt: $("#ieInspAt", m).value || null,
+    targetDate: $("#ieTarget", m).value || null, notes: $("#ieNotes", m).value
+  });
+  $("#ieSave", m).onclick = async () => {
+    try { await api("/api/state", "POST", { projectId: p.id, itemNo: no, patch: grab() }); m.remove(); await loadData(); render(); toast("اتحفظ"); }
+    catch (e) { toast(e.message); }
+  };
+  $("#ieClear", m).onclick = async () => {
+    try {
+      await api("/api/state", "POST", { projectId: p.id, itemNo: no, patch: { done: false, inspected: false, targetDate: null, notes: "" } });
+      m.remove(); await loadData(); render(); toast("اتمسح");
+    } catch (e) { toast(e.message); }
+  };
+}
+
+function confirmDeleteProject(p, m) {
+  const used = (p.states || []).filter((x) => x.done || x.inspected || x.done_at || x.inspected_at || x.target_date || (x.notes && x.notes.trim())).length;
+  const ph = (PHOTOS[p.id] || []).length;
+  const c = sheet(`<h3>حذف «${esc(p.name)}»؟</h3>
+    <p class="small" style="margin:10px 0">هيتحذف الموقع ومعاه <b>${used}</b> بند اتسجل فيه بيانات و<b>${ph}</b> صورة. الحذف نهائي ومفيش رجوع.</p>
+    <div class="row"><button class="btn ghost" id="no">إلغاء</button><button class="btn" id="yes" style="flex:1;background:var(--danger);color:#fff">احذف الموقع</button></div>`);
+  $("#no", c).onclick = () => c.remove();
+  $("#yes", c).onclick = async () => {
+    try {
+      await api("/api/projects/" + p.id, "DELETE");
+      c.remove(); if (m) m.remove(); S.pid = null; await loadData(); render(); toast("الموقع اتحذف");
+    } catch (e) { toast(e.message); }
+  };
+}
+
 function bindApp() {
-  $$("[data-nav]").forEach((b) => b.onclick = () => { S.tab = b.dataset.nav; S.pid = null; render(); });
-  $$("[data-open]").forEach((c) => c.onclick = () => { S.pid = c.dataset.open; S.tab = "sites"; render(); });
+  $$("[data-nav]").forEach((b) => b.onclick = () => { hideToast(); S.tab = b.dataset.nav; S.pid = null; render(); });
+  $$("[data-open]").forEach((c) => c.onclick = () => { hideToast(); S.pid = c.dataset.open; S.tab = "sites"; render(); });
   $$("[data-filter]").forEach((b) => b.onclick = () => { S.filter = b.dataset.filter; render(); });
   $$("[data-phase]").forEach((d) => d.ontoggle = () => {
     const k = "ph:" + d.dataset.phase; d.open ? S.open.add(k) : S.open.delete(k);
@@ -694,6 +754,7 @@ function bindApp() {
       let h;
       t.oninput = () => { clearTimeout(h); h = setTimeout(() => saveState(p, +t.dataset.notes, { notes: t.value }), 700); };
     });
+    $$("[data-itemedit]").forEach((b) => b.onclick = () => openItemEdit(p, +b.dataset.itemedit));
     $$("[data-photoup]").forEach((f) => f.onchange = async () => {
       const file = f.files[0]; if (!file) return;
       toast("بترفع الصورة…");
@@ -859,15 +920,24 @@ async function act(name, ds, p) {
     const m = sheet(`<h3>تعديل الموقع</h3>
       <label class="field" style="margin-top:12px"><span>اسم الموقع</span><input class="input" id="epName" value="${esc(p.name)}"></label>
       <label class="field"><span>المنطقة</span><input class="input" id="epArea" value="${esc(p.area || "")}"></label>
+      <label class="field"><span>العنوان / علامة مميزة</span><input class="input" id="epAddr" value="${esc(p.address || "")}"></label>
       <label class="field"><span>المهندس المسؤول</span><select class="input" id="epEng"><option value="">— بدون —</option>${S.members.filter((x) => x.role === "engineer").map((x) => `<option value="${x.id}" ${x.id === p.engineer_id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-      <div class="row"><button class="btn ghost" id="cancel">إلغاء</button><button class="btn primary" style="flex:1" id="save">حفظ</button></div>`);
+      <label class="field"><span>ملاحظات الموقع</span><textarea class="input" id="epNotes" rows="3">${esc(p.notes || "")}</textarea></label>
+      <div class="row"><button class="btn ghost" id="cancel">إلغاء</button><button class="btn primary" style="flex:1" id="save">حفظ</button></div>
+      <button class="btn ghost" id="del" style="margin-top:10px;width:100%;color:var(--danger);border-color:var(--danger)">حذف الموقع</button>`);
     $("#cancel", m).onclick = () => m.remove();
     $("#save", m).onclick = async () => {
+      const nm = $("#epName", m).value.trim();
+      if (!nm) { toast("اكتب اسم الموقع"); return; }
       try {
-        await api("/api/projects/" + p.id, "PATCH", { name: $("#epName", m).value.trim(), area: $("#epArea", m).value, engineerId: $("#epEng", m).value || null });
+        await api("/api/projects/" + p.id, "PATCH", {
+          name: nm, area: $("#epArea", m).value, address: $("#epAddr", m).value,
+          notes: $("#epNotes", m).value, engineerId: $("#epEng", m).value || null
+        });
         await loadData(); m.remove(); render(); toast("اتحفظ");
       } catch (e) { toast(e.message); }
     };
+    $("#del", m).onclick = () => confirmDeleteProject(p, m);
     return;
   }
   if (name === "newContractor" && p) {
