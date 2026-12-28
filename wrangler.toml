@@ -1,5 +1,5 @@
 name = "site-checklist"
-main = "worker-v2.js"
+main = "worker-v3.js"
 compatibility_date = "2026-12-01"
 
 [[d1_databases]]
