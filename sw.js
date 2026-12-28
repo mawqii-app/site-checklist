@@ -1,7 +1,7 @@
 // الإصدار ده بيتغير مع كل نشر — بيخلي المتصفح ينزّل نسخة جديدة ويشيل الكاش القديم
-const VERSION = "2026-12-28.2";
+const VERSION = "2026-12-28.3";
 const CACHE = "sc-" + VERSION;
-const ASSETS = ["./", "./index.html", "./app-v3.css", "./app-v8.js", "./data-v2.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const ASSETS = ["./", "./index.html", "./app-v3.css", "./app-v11.js", "./data-v3.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
