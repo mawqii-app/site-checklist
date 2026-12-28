@@ -1,0 +1,516 @@
+/* تطبيق تشيك ليست الموقع — واجهة عربية (RTL) */
+const API = "https://site-checklist.9ushl0.workers.dev";
+const S = {
+  token: localStorage.getItem("sc_token") || "",
+  me: null, office: null, members: [], projects: [], invite: null,
+  tab: "sites", pid: null, open: new Set(), filter: "all", loading: false
+};
+const AREAS = ["التجمع الأول","التجمع الثالث","التجمع الخامس","مدينتي","الرحاب","الشيخ زايد","حدائق أكتوبر","أكتوبر","حدائق الأهرام","المعادي","المقطم","مدينة نصر","مصر الجديدة","العبور","الشروق","بدر","الحي العاشر","وسط البلد","المعادي الجديدة","حدائق حلوان","فيصل","الهرم","الدقي","المهندسين","الزمالك","شبرا","الخصوص","المرج","السلام","القاهرة الجديدة","العاصمة الإدارية","أخرى"];
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+
+function toast(msg) {
+  const t = $("#toast");
+  t.innerHTML = "<div>" + esc(msg) + "</div>";
+  t.hidden = false;
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.hidden = true), 2600);
+}
+
+async function api(path, method, body) {
+  const res = await fetch(API + path, {
+    method: method || "GET",
+    headers: Object.assign({ "content-type": "application/json" }, S.token ? { authorization: "Bearer " + S.token } : {}),
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  if (res.status === 401 && S.token) { logoutLocal(); throw new Error("انتهت الجلسة، سجّل دخول تاني"); }
+  if (!res.ok) throw new Error(data.error || data.detail || "حصلت مشكلة (" + res.status + ")");
+  return data;
+}
+
+function logoutLocal() {
+  localStorage.removeItem("sc_token");
+  S.token = ""; S.me = null; S.data = null; S.projects = []; S.pid = null;
+}
+
+async function loadData() {
+  const d = await api("/api/data");
+  S.me = d.profile; S.office = d.office; S.members = d.members || [];
+  S.projects = d.projects || []; S.invite = d.invite || null;
+}
+
+/* ---------- الشجرة ---------- */
+const ITEMS = TREE.items;
+const PHASES = TREE.phases;
+const byNo = {}; ITEMS.forEach((i) => (byNo[i.no] = i));
+function phaseItems(pn) { return ITEMS.filter((i) => i.phase.indexOf(String(pn) + " -") === 0); }
+function stateOf(p, no) { return (p.states || []).find((s) => s.item_no === no) || null; }
+function isDone(p, no) { const s = stateOf(p, no); return !!(s && s.done); }
+function isInsp(p, no) { const s = stateOf(p, no); return !!(s && s.inspected); }
+function ready(p, it) { return (it.deps || []).every((d) => isDone(p, d)); }
+function progress(p) {
+  let done = 0, insp = 0;
+  ITEMS.forEach((i) => { if (isDone(p, i.no)) done++; if (isInsp(p, i.no)) insp++; });
+  return { done, insp, total: ITEMS.length, pct: Math.round((done / ITEMS.length) * 100) };
+}
+function itemStatus(p, it) {
+  if (isInsp(p, it.no)) return { k: "insp", label: "اتستلم", cls: "ok" };
+  if (isDone(p, it.no)) return { k: "done", label: "اتنفذ — مستني استلام", cls: "warn" };
+  if (ready(p, it)) return { k: "ready", label: "جاهز للتنفيذ", cls: "brand" };
+  return { k: "wait", label: "مستني اللي قبله", cls: "" };
+}
+function overdue(p, it) {
+  const s = stateOf(p, it.no);
+  return !!(s && s.target_date && !s.done && s.target_date < today());
+}
+
+/* ---------- الرسم ---------- */
+function render() {
+  const app = $("#app");
+  if (!S.token) { app.innerHTML = viewAuth(); bindAuth(); return; }
+  if (!S.me) { app.innerHTML = '<div class="empty">لحظة…</div>'; return; }
+  if (S.tab === "brief") app.innerHTML = viewBrief();
+  else if (S.tab === "me") app.innerHTML = viewAccount();
+  else if (S.pid) app.innerHTML = viewProject(S.pid);
+  else app.innerHTML = viewSites();
+  app.insertAdjacentHTML("beforeend", viewNav());
+  bindApp();
+}
+
+function viewNav() {
+  const t = S.pid ? "sites" : S.tab;
+  const b = (k, ico, label) => `<button data-nav="${k}" class="${t === k ? "on" : ""}"><span class="ico">${ico}</span>${label}</button>`;
+  return `<div class="nav"><div class="inner">${b("sites", "🏗️", "المواقع")}${b("brief", "☀️", "الموجز")}${b("me", "👤", "حسابي")}</div></div>`;
+}
+
+function viewAuth() {
+  const mode = S.authMode || "login";
+  return `<div class="app auth">
+    <div class="brandmark">تشيك ليست الموقع</div>
+    <div class="tag">شجرة البنود والاستلام — من استلام الأرض لتسليم المفتاح</div>
+    <div class="card">
+      <div class="tabs">
+        <button data-auth="login" class="${mode === "login" ? "on" : ""}">تسجيل دخول</button>
+        <button data-auth="signup" class="${mode === "signup" ? "on" : ""}">حساب جديد</button>
+      </div>
+      ${mode === "login" ? `
+        <label class="field"><span>الإيميل</span><input class="input" id="email" type="email" inputmode="email" autocomplete="username"></label>
+        <label class="field"><span>كلمة السر</span><input class="input" id="password" type="password" autocomplete="current-password"></label>
+        <button class="btn primary block" id="goLogin">دخول</button>
+      ` : `
+        <label class="field"><span>الاسم</span><input class="input" id="name" autocomplete="name"></label>
+        <label class="field"><span>الإيميل</span><input class="input" id="email" type="email" inputmode="email" autocomplete="username"></label>
+        <label class="field"><span>الموبايل (اختياري)</span><input class="input" id="phone" inputmode="tel"></label>
+        <label class="field"><span>كلمة السر (٨ حروف على الأقل)</span><input class="input" id="password" type="password" autocomplete="new-password"></label>
+        <label class="field"><span>كود الدعوة (لو بتدخل مكتب موجود)</span><input class="input" id="invite" placeholder="مثال: A1B2C3-D4E5F6"></label>
+        <label class="field"><span>اسم المكتب (لو أنت أول واحد)</span><input class="input" id="officeName" placeholder="اسم المكتب"></label>
+        <div class="hint">لو معاك كود دعوة من صاحب المكتب، اكتبه وسيب اسم المكتب فاضي.</div>
+        <button class="btn primary block" id="goSignup" style="margin-top:12px">إنشاء الحساب</button>
+      `}
+    </div>
+  </div>`;
+}
+
+function viewSites() {
+  const isOwner = S.me.role === "owner";
+  const cards = S.projects.map((p) => {
+    const pr = progress(p);
+    const eng = S.members.find((m) => m.id === p.engineer_id);
+    return `<div class="card tap" data-open="${p.id}">
+      <div class="row"><div style="flex:1">
+        <div style="font-weight:800">${esc(p.name)}</div>
+        <div class="small muted">${esc(p.area || "بدون منطقة")}${eng ? " · م. " + esc(eng.name) : ""}</div>
+      </div><div style="text-align:end"><b>${pr.pct}%</b><div class="tiny muted">${pr.done}/${pr.total}</div></div></div>
+      <div class="bar" style="margin-top:10px"><i style="width:${pr.pct}%"></i></div>
+    </div>`;
+  }).join("");
+  return `<div class="top"><div class="row"><div style="flex:1">
+      <h1>${esc(S.office ? S.office.name : "المواقع")}</h1>
+      <div class="sub">${isOwner ? "صاحب المكتب — كل المواقع" : "مهندس موقع"} · ${S.projects.length} موقع</div>
+    </div>${isOwner ? '<button class="btn sm primary" data-act="newProject">+ موقع</button>' : ""}</div></div>
+    ${cards || '<div class="empty">مفيش مواقع لسه. ' + (isOwner ? "اضغط «+ موقع» تبدأ." : "استنى صاحب المكتب يضيفك على موقع.") + "</div>"}`;
+}
+
+function viewProject(pid) {
+  const p = S.projects.find((x) => x.id === pid);
+  if (!p) return '<div class="empty">الموقع مش موجود</div>';
+  const pr = progress(p);
+  const isOwner = S.me.role === "owner";
+  const eng = S.members.find((m) => m.id === p.engineer_id);
+  const seg = ["all", "ready", "done", "wait", "flag"].map((k) => {
+    const lbl = { all: "الكل", ready: "جاهز للتنفيذ", done: "اتنفذ", wait: "مستني", flag: "يحتاج تأكيد" }[k];
+    return `<button data-filter="${k}" class="${S.filter === k ? "on" : ""}">${lbl}</button>`;
+  }).join("");
+
+  const phases = PHASES.map((ph) => {
+    const list = phaseItems(ph.n).filter((it) => {
+      if (S.filter === "ready") return !isDone(p, it.no) && ready(p, it);
+      if (S.filter === "done") return isDone(p, it.no);
+      if (S.filter === "wait") return !isDone(p, it.no) && !ready(p, it);
+      if (S.filter === "flag") return it.needsConfirm;
+      return true;
+    });
+    if (!list.length) return "";
+    const doneCount = phaseItems(ph.n).filter((it) => isDone(p, it.no)).length;
+    const openNow = S.open.has("ph:" + ph.n);
+    return `<details class="phase" ${openNow ? "open" : ""} data-phase="${ph.n}">
+      <summary><span class="pnum">${ph.n}</span>
+        <span style="flex:1"><span class="ptitle">${esc(ph.name)}</span>
+        <div class="pmeta">${doneCount}/${ph.count} بند · ${esc(ph.desc)}</div></span></summary>
+      <div class="items">${list.map((it) => itemCard(p, it)).join("")}</div>
+    </details>`;
+  }).join("");
+
+  return `<div class="top"><div class="row">
+      <button class="btn sm ghost" data-act="back">→</button>
+      <div style="flex:1"><h1>${esc(p.name)}</h1>
+        <div class="sub">${esc(p.area || "")}${eng ? " · م. " + esc(eng.name) : ""} · ${pr.done}/${pr.total} بند (${pr.pct}%)</div></div>
+      ${isOwner ? '<button class="btn sm" data-act="editProject">تعديل</button>' : ""}
+    </div></div>
+    <div class="seg">${seg}</div>
+    <div class="seg"><button data-ptab="items" class="on">البنود</button><button data-ptab="contractors">المقاولين</button></div>
+    <div id="ptab-items">${phases || '<div class="empty">مفيش بنود في الفلتر ده</div>'}</div>
+    <div id="ptab-contractors" hidden>${viewContractors(p)}</div>`;
+}
+
+function itemCard(p, it) {
+  const st = stateOf(p, it.no) || {};
+  const s = itemStatus(p, it);
+  const open = S.open.has(p.id + ":" + it.no);
+  const photos = (p.photos || []).filter((ph) => ph.item_no === it.no);
+  const flags = [
+    s.k === "ready" ? '<span class="chip brand">جاهز للتنفيذ</span>' : "",
+    s.k === "done" ? '<span class="chip warn">اتنفذ — مستني استلام</span>' : "",
+    s.k === "insp" ? '<span class="chip ok">اتستلم</span>' : "",
+    overdue(p, it) ? '<span class="chip bad">متأخر</span>' : "",
+    it.needsConfirm ? '<span class="chip warn">يحتاج تأكيد</span>' : ""
+  ].join("");
+  const kv = (t, v) => (v && v !== "—" ? `<div class="kv"><h4>${t}</h4><div class="v">${esc(v)}</div></div>` : "");
+  return `<div class="item ${isDone(p, it.no) ? "done" : ""}" data-item="${it.no}">
+    <div class="head" data-toggle="${it.no}">
+      <span class="num">${it.no}</span>
+      <span style="flex:1"><span class="name">${esc(it.ar)}</span>
+        <div class="en">${esc(it.en)}</div>
+        <div class="flags">${flags}</div></span>
+      <span class="muted">${open ? "▲" : "▼"}</span>
+    </div>
+    ${open ? `<div class="body">
+      ${kv("اللي قبله", it.prev)}${kv("اللي بعده", it.nxt)}
+      ${kv("خطوات التنفيذ", it.steps)}${kv("خطوات الاستلام", it.insp)}
+      ${kv("أداة القياس", it.tools)}${kv("أخطاء شائعة", it.mistakes)}${kv("إشارات إن الشغل غلط", it.wrong)}
+      ${kv("وحدة المحاسبة", it.unit)}${kv("الدفعة على إيه", it.pay)}${kv("اللي مش بيتحسب", it.notCounted)}
+      ${kv("شرط الانتقال للبند اللي بعده", it.gate)}
+      ${kv("الكود/المواصفة", it.code)}${kv("حالة الكود", it.codeStatus)}${kv("ملاحظة المصطلح", it.termNote)}
+      <div class="ctrl">
+        <label class="toggle grow"><input type="checkbox" data-done="${it.no}" ${st.done ? "checked" : ""}><span>اتنفذ</span></label>
+        <input class="input grow" type="date" data-date="done" data-no="${it.no}" value="${st.done_at || ""}" style="max-width:170px">
+      </div>
+      <div class="ctrl">
+        <label class="toggle grow"><input type="checkbox" data-insp="${it.no}" ${st.inspected ? "checked" : ""}><span>اتستلم</span></label>
+        <input class="input grow" type="date" data-date="insp" data-no="${it.no}" value="${st.inspected_at || ""}" style="max-width:170px">
+      </div>
+      <div class="ctrl">
+        <label class="grow"><span class="tiny muted">التاريخ المستهدف</span>
+          <input class="input" type="date" data-date="target" data-no="${it.no}" value="${st.target_date || ""}"></label>
+      </div>
+      <label class="field" style="margin-top:10px"><span>ملاحظات</span>
+        <textarea class="input" data-notes="${it.no}" placeholder="أي ملاحظة على البند ده">${esc(st.notes || "")}</textarea></label>
+      <div class="photos">
+        ${photos.map((ph) => `<div class="ph"><img src="${API}/api/photos/${ph.id}?t=${encodeURIComponent(S.token)}" alt="" data-photo="${ph.id}"><button data-delphoto="${ph.id}">×</button></div>`).join("")}
+        <label class="addphoto">+ صورة<input type="file" accept="image/*" capture="environment" data-photoup="${it.no}" hidden></label>
+      </div>
+    </div>` : ""}
+  </div>`;
+}
+
+function viewContractors(p) {
+  const isOwner = S.me.role === "owner";
+  const rows = (p.contractors || []).map((c) => {
+    const rest = (c.agreed || 0) - (c.paid || 0);
+    const it = byNo[c.item_no];
+    return `<div class="card" style="margin-bottom:8px">
+      <div class="row"><div style="flex:1"><b>${esc(c.name)}</b>
+        <div class="small muted">${it ? "بند " + it.no + " · " + esc(it.ar) : esc(c.trade || "بدون بند")} · ${c.workers || 0} صنايعي</div></div>
+        ${c.due ? '<span class="chip warn">مستحق</span>' : ""}</div>
+      <div class="row" style="margin-top:8px; gap:14px">
+        <div class="small">المتفق: <b>${(c.agreed || 0).toLocaleString("ar-EG")}</b></div>
+        <div class="small">المدفوع: <b>${(c.paid || 0).toLocaleString("ar-EG")}</b></div>
+        <div class="small">المتبقي: <b>${rest.toLocaleString("ar-EG")}</b></div>
+      </div>
+      ${isOwner ? `<div class="ctrl"><button class="btn sm" data-act="payContractor" data-id="${c.id}">تسجيل دفعة</button>
+        <button class="btn sm ghost" data-act="toggleDue" data-id="${c.id}" data-due="${c.due ? 1 : 0}">${c.due ? "شيل علامة مستحق" : "علّم مستحق"}</button></div>` : ""}
+    </div>`;
+  }).join("");
+  return `${isOwner ? '<button class="btn block primary" data-act="newContractor" style="margin-bottom:10px">+ مقاول</button>' : ""}
+    ${rows || '<div class="empty">مفيش مقاولين مسجلين على الموقع ده.</div>'}`;
+}
+
+function viewBrief() {
+  const todayStr = today();
+  const blocks = S.projects.map((p) => {
+    const pr = progress(p);
+    let readyList = [], waitInsp = [], late = [], todayList = [];
+    ITEMS.forEach((it) => {
+      const s = stateOf(p, it.no) || {};
+      if (!s.done && ready(p, it)) readyList.push(it);
+      if (s.done && !s.inspected) waitInsp.push(it);
+      if (s.target_date === todayStr && !s.done) todayList.push(it);
+      if (s.target_date && s.target_date < todayStr && !s.done) late.push(it);
+    });
+    const li = (arr) => arr.length ? `<ul class="list">${arr.slice(0, 8).map((i) => `<li><span class="n">${i.no}</span><span>${esc(i.ar)}</span></li>`).join("")}</ul>` + (arr.length > 8 ? `<div class="tiny muted">+${arr.length - 8} كمان</div>` : "") : '<div class="small muted" style="margin-top:6px">مفيش</div>';
+    return `<div class="card">
+      <div class="row"><div style="flex:1"><b>${esc(p.name)}</b><div class="small muted">${esc(p.area || "")}</div></div>
+        <b>${pr.pct}%</b></div>
+      <div class="bar" style="margin-top:8px"><i style="width:${pr.pct}%"></i></div>
+      <div class="stat">
+        <div class="s"><b>${todayList.length}</b><span>بنود النهاردة</span></div>
+        <div class="s"><b>${readyList.length}</b><span>جاهزة للتنفيذ</span></div>
+        <div class="s"><b>${waitInsp.length}</b><span>مستنية استلام</span></div>
+        <div class="s"><b>${late.length}</b><span>متأخرة</span></div>
+      </div>
+      <div class="kv"><h4>بنود النهاردة</h4>${li(todayList)}</div>
+      <div class="kv"><h4>مستنية استلام</h4>${li(waitInsp)}</div>
+      <div class="kv"><h4>متأخرة</h4>${li(late)}</div>
+      <div class="kv"><h4>جاهزة للتنفيذ (اللي قبله خلص)</h4>${li(readyList)}</div>
+    </div>`;
+  }).join("");
+  return `<div class="top"><h1>الموجز الصباحي</h1><div class="sub">${new Date().toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" })}</div></div>
+    ${blocks || '<div class="empty">مفيش مواقع.</div>'}`;
+}
+
+function viewAccount() {
+  const isOwner = S.me.role === "owner";
+  const mem = S.members.map((m) => `<li><span class="n">${m.role === "owner" ? "★" : "•"}</span>
+    <span style="flex:1">${esc(m.name)}<div class="tiny muted">${esc(m.email)} · ${m.role === "owner" ? "صاحب المكتب" : "مهندس"}</div></span></li>`).join("");
+  return `<div class="top"><h1>حسابي</h1><div class="sub">${esc(S.office ? S.office.name : "")}</div></div>
+    <div class="card">
+      <div class="row"><div style="flex:1"><b>${esc(S.me.name)}</b>
+        <div class="small muted">${esc(S.me.email)}</div></div>
+        <span class="chip brand">${isOwner ? "صاحب المكتب" : "مهندس موقع"}</span></div>
+    </div>
+    ${isOwner ? `<div class="card">
+      <b>الدعوات</b>
+      <div class="small muted" style="margin-top:4px">ابعت الكود ده للمهندس يسجل بيه وينضم للمكتب.</div>
+      <div class="row" style="margin-top:10px">
+        <input class="input" id="inviteCode" readonly value="${esc(S.invite ? S.invite.code : "—")}">
+        <button class="btn sm primary" data-act="newInvite">كود جديد</button>
+      </div>
+      <div class="hint">${S.invite ? "صالح لحد " + new Date(S.invite.expires_at).toLocaleDateString("ar-EG") : "اعمل كود جديد"}</div>
+    </div>
+    <div class="card"><b>أعضاء المكتب</b><ul class="list">${mem || '<li class="muted small">مفيش</li>'}</ul></div>` : ""}
+    <button class="btn block danger" data-act="logout" style="margin-top:6px">خروج</button>
+    <div class="tiny muted center" style="margin:16px 0 24px">تشيك ليست الموقع — نسخة أولى</div>`;
+}
+
+/* ---------- الأحداث ---------- */
+function bindAuth() {
+  $$("[data-auth]").forEach((b) => b.onclick = () => { S.authMode = b.dataset.auth; render(); });
+  const g = $("#goLogin");
+  if (g) g.onclick = async () => {
+    try {
+      g.disabled = true;
+      const d = await api("/api/login", "POST", { email: $("#email").value.trim(), password: $("#password").value });
+      S.token = d.token; localStorage.setItem("sc_token", d.token);
+      S.me = d.profile; await loadData(); S.tab = "sites"; render();
+    } catch (e) { toast(e.message); g.disabled = false; }
+  };
+  const s = $("#goSignup");
+  if (s) s.onclick = async () => {
+    try {
+      s.disabled = true;
+      const body = {
+        name: $("#name").value.trim(), email: $("#email").value.trim(),
+        phone: $("#phone").value.trim(), password: $("#password").value,
+        invite: $("#invite").value.trim(), officeName: $("#officeName").value.trim()
+      };
+      const d = await api("/api/signup", "POST", body);
+      S.token = d.token; localStorage.setItem("sc_token", d.token);
+      S.me = d.profile; await loadData(); S.tab = "sites"; render();
+    } catch (e) { toast(e.message); s.disabled = false; }
+  };
+}
+
+function bindApp() {
+  $$("[data-nav]").forEach((b) => b.onclick = () => { S.tab = b.dataset.nav; S.pid = null; render(); });
+  $$("[data-open]").forEach((c) => c.onclick = () => { S.pid = c.dataset.open; S.tab = "sites"; render(); });
+  $$("[data-filter]").forEach((b) => b.onclick = () => { S.filter = b.dataset.filter; render(); });
+  $$("[data-phase]").forEach((d) => d.ontoggle = () => {
+    const k = "ph:" + d.dataset.phase; d.open ? S.open.add(k) : S.open.delete(k);
+  });
+  $$("[data-toggle]").forEach((h) => h.onclick = () => {
+    const k = S.pid + ":" + h.dataset.toggle;
+    S.open.has(k) ? S.open.delete(k) : S.open.add(k); render();
+  });
+  $$("[data-ptab]").forEach((b) => b.onclick = () => {
+    $$("[data-ptab]").forEach((x) => x.classList.toggle("on", x === b));
+    $("#ptab-items").hidden = b.dataset.ptab !== "items";
+    $("#ptab-contractors").hidden = b.dataset.ptab !== "contractors";
+  });
+
+  const p = S.pid ? S.projects.find((x) => x.id === S.pid) : null;
+  if (p) {
+    $$("[data-done]").forEach((c) => c.onchange = () => saveState(p, +c.dataset.done, { done: c.checked }));
+    $$("[data-insp]").forEach((c) => c.onchange = () => saveState(p, +c.dataset.insp, { inspected: c.checked }));
+    $$("[data-date]").forEach((inp) => inp.onchange = () => {
+      const no = +inp.dataset.no, k = inp.dataset.date;
+      if (k === "done") saveState(p, no, { doneAt: inp.value || null });
+      if (k === "insp") saveState(p, no, { inspectedAt: inp.value || null });
+      if (k === "target") saveState(p, no, { targetDate: inp.value || null });
+    });
+    $$("[data-notes]").forEach((t) => {
+      let h;
+      t.oninput = () => { clearTimeout(h); h = setTimeout(() => saveState(p, +t.dataset.notes, { notes: t.value }), 700); };
+    });
+    $$("[data-photoup]").forEach((f) => f.onchange = async () => {
+      const file = f.files[0]; if (!file) return;
+      toast("بترفع الصورة…");
+      try {
+        const dataUrl = await compress(file);
+        await api("/api/photos", "POST", { projectId: p.id, itemNo: +f.dataset.photoup, data: dataUrl });
+        await loadData(); render(); toast("اترفعت");
+      } catch (e) { toast(e.message); }
+    });
+    $$("[data-delphoto]").forEach((b) => b.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!confirm("تحذف الصورة؟")) return;
+      try { await api("/api/photos/" + b.dataset.delphoto, "DELETE"); await loadData(); render(); } catch (e) { toast(e.message); }
+    });
+    $$("[data-photo]").forEach((img) => img.onclick = () => openPhoto(img.dataset.photo));
+  }
+
+  $$("[data-act]").forEach((b) => b.onclick = () => act(b.dataset.act, b.dataset, p));
+}
+
+async function saveState(p, no, patch) {
+  try {
+    await api("/api/state", "POST", { projectId: p.id, itemNo: no, patch });
+    await loadData(); render();
+  } catch (e) { toast(e.message); }
+}
+
+function openPhoto(id) {
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div class="sheet"><img src="${API}/api/photos/${id}?t=${encodeURIComponent(S.token)}" style="width:100%;border-radius:12px">
+    <button class="btn block" style="margin-top:10px">إغلاق</button></div>`;
+  m.onclick = (e) => { if (e.target === m || e.target.tagName === "BUTTON") m.remove(); };
+  document.body.appendChild(m);
+}
+
+async function compress(file) {
+  const img = await new Promise((res, rej) => {
+    const i = new Image(); i.onload = () => res(i); i.onerror = rej;
+    i.src = URL.createObjectURL(file);
+  });
+  const max = 1200;
+  let w = img.width, h = img.height;
+  if (Math.max(w, h) > max) { const k = max / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  c.getContext("2d").drawImage(img, 0, 0, w, h);
+  let q = 0.72, out = c.toDataURL("image/jpeg", q);
+  while (out.length > 600000 && q > 0.35) { q -= 0.12; out = c.toDataURL("image/jpeg", q); }
+  return out;
+}
+
+function sheet(html) {
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div class="sheet">${html}</div>`;
+  m.onclick = (e) => { if (e.target === m) m.remove(); };
+  document.body.appendChild(m);
+  return m;
+}
+
+async function act(name, ds, p) {
+  if (name === "back") { S.pid = null; render(); return; }
+  if (name === "logout") {
+    try { await api("/api/logout", "POST", {}); } catch (e) {}
+    logoutLocal(); S.authMode = "login"; render(); return;
+  }
+  if (name === "newInvite") {
+    try { const d = await api("/api/invite", "POST", {}); S.invite = d.invite; render(); toast("كود جديد جاهز"); }
+    catch (e) { toast(e.message); }
+    return;
+  }
+  if (name === "newProject") {
+    const m = sheet(`<h3>موقع جديد</h3>
+      <label class="field" style="margin-top:12px"><span>اسم الموقع</span><input class="input" id="npName" placeholder="فيلا التجمع — عميل فلان"></label>
+      <label class="field"><span>المنطقة</span><select class="input" id="npArea">${AREAS.map((a) => `<option>${a}</option>`).join("")}</select></label>
+      <label class="field"><span>المهندس المسؤول</span><select class="input" id="npEng"><option value="">— بدون —</option>${S.members.filter((x) => x.role === "engineer").map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></label>
+      <div class="row"><button class="btn ghost" id="cancel">إلغاء</button><button class="btn primary" style="flex:1" id="save">حفظ</button></div>`);
+    $("#cancel", m).onclick = () => m.remove();
+    $("#save", m).onclick = async () => {
+      try {
+        await api("/api/projects", "POST", { name: $("#npName", m).value.trim(), area: $("#npArea", m).value, engineerId: $("#npEng", m).value || null });
+        await loadData(); m.remove(); render(); toast("اتضاف");
+      } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  if (name === "editProject" && p) {
+    const m = sheet(`<h3>تعديل الموقع</h3>
+      <label class="field" style="margin-top:12px"><span>اسم الموقع</span><input class="input" id="epName" value="${esc(p.name)}"></label>
+      <label class="field"><span>المنطقة</span><input class="input" id="epArea" value="${esc(p.area || "")}"></label>
+      <label class="field"><span>المهندس المسؤول</span><select class="input" id="epEng"><option value="">— بدون —</option>${S.members.filter((x) => x.role === "engineer").map((x) => `<option value="${x.id}" ${x.id === p.engineer_id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+      <div class="row"><button class="btn ghost" id="cancel">إلغاء</button><button class="btn primary" style="flex:1" id="save">حفظ</button></div>`);
+    $("#cancel", m).onclick = () => m.remove();
+    $("#save", m).onclick = async () => {
+      try {
+        await api("/api/projects/" + p.id, "PATCH", { name: $("#epName", m).value.trim(), area: $("#epArea", m).value, engineerId: $("#epEng", m).value || null });
+        await loadData(); m.remove(); render(); toast("اتحفظ");
+      } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  if (name === "newContractor" && p) {
+    const opts = ITEMS.map((i) => `<option value="${i.no}">${i.no} — ${esc(i.ar)}</option>`).join("");
+    const m = sheet(`<h3>مقاول جديد</h3>
+      <label class="field" style="margin-top:12px"><span>الاسم</span><input class="input" id="cName"></label>
+      <label class="field"><span>البند</span><select class="input" id="cItem">${opts}</select></label>
+      <label class="field"><span>عدد الصنايعية</span><input class="input" id="cWorkers" type="number" min="0" value="0"></label>
+      <label class="field"><span>المتفق عليه</span><input class="input" id="cAgreed" type="number" min="0" value="0"></label>
+      <label class="field"><span>المدفوع</span><input class="input" id="cPaid" type="number" min="0" value="0"></label>
+      <div class="row"><button class="btn ghost" id="cancel">إلغاء</button><button class="btn primary" style="flex:1" id="save">حفظ</button></div>`);
+    $("#cancel", m).onclick = () => m.remove();
+    $("#save", m).onclick = async () => {
+      try {
+        await api("/api/contractors", "POST", {
+          projectId: p.id, name: $("#cName", m).value.trim(), itemNo: +$("#cItem", m).value,
+          workers: +$("#cWorkers", m).value, agreed: +$("#cAgreed", m).value, paid: +$("#cPaid", m).value
+        });
+        await loadData(); m.remove(); render(); toast("اتضاف");
+      } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  if (name === "payContractor" && p) {
+    const m = sheet(`<h3>تسجيل دفعة</h3>
+      <label class="field" style="margin-top:12px"><span>المبلغ</span><input class="input" id="payAmt" type="number" min="0" inputmode="decimal"></label>
+      <div class="row"><button class="btn ghost" id="cancel">إلغاء</button><button class="btn primary" style="flex:1" id="save">سجّل</button></div>`);
+    $("#cancel", m).onclick = () => m.remove();
+    $("#save", m).onclick = async () => {
+      const c = (p.contractors || []).find((x) => x.id === ds.id);
+      try {
+        await api("/api/contractors/" + ds.id, "PATCH", { paid: (c.paid || 0) + (+$("#payAmt", m).value || 0) });
+        await loadData(); m.remove(); render(); toast("اتسجلت");
+      } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  if (name === "toggleDue" && p) {
+    try { await api("/api/contractors/" + ds.id, "PATCH", { due: ds.due !== "1" }); await loadData(); render(); }
+    catch (e) { toast(e.message); }
+  }
+}
+
+/* ---------- بدء ---------- */
+(async function boot() {
+  if (!S.token) { render(); return; }
+  try { await loadData(); S.tab = "sites"; } catch (e) { logoutLocal(); }
+  render();
+})();
