@@ -1,5 +1,5 @@
 // الإصدار ده بيتغير مع كل نشر — بيخلي المتصفح ينزّل نسخة جديدة ويشيل الكاش القديم
-const VERSION = "2026-12-31.1";
+const VERSION = "2026-12-31.2";
 const CACHE = "sc-" + VERSION;
 const ASSETS = ["./", "./index.html", "./app-v3.css", "./app-v11.js", "./data-v3.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./policy.css", "./policy.js"];
 
