@@ -97,6 +97,29 @@ async function loadData() {
 const ITEMS = TREE.items;
 const PHASES = TREE.phases;
 const byNo = {}; ITEMS.forEach((i) => (byNo[i.no] = i));
+/* تفاصيل البنود (خطوات/أكواد/دفعات) بقت في ملف لوحده وبتتحمّل عند أول فتح لبند.
+   الشاشة الأولى بتحتاج رقم البند واسمه ومرحلته بس، فمفيش داعي نستنى ١٤٠ كيلو قبل أول رسم. */
+let detailLoaded = false, detailReq = null;
+function applyDetail(mod) {
+  const D = (mod && mod.default) || mod || {};
+  ITEMS.forEach((it) => { const d = D[it.no]; if (d) Object.assign(it, d); });
+  detailLoaded = true;
+}
+function loadDetail() {
+  if (detailLoaded) return Promise.resolve();
+  if (detailReq) return detailReq;
+  detailReq = import("./data-detail.js")
+    .then((m) => { applyDetail(m); })
+    .catch((e) => { detailReq = null; throw e; });
+  return detailReq;
+}
+function toggleItem(k) {
+  if (S.open.has(k)) { S.open.delete(k); render(); return; }
+  if (detailLoaded) { S.open.add(k); render(); return; }
+  toast("بيحمّل تفاصيل البند…");
+  loadDetail().then(() => { S.open.add(k); render(); })
+    .catch(() => toast("مش عارف يحمّل تفاصيل البنود — جرّب تاني"));
+}
 function phaseItems(pn) { return ITEMS.filter((i) => i.phase.indexOf(String(pn) + " -") === 0); }
 function stateOf(p, no) { return (p.states || []).find((s) => s.item_no === no) || null; }
 function isDone(p, no) { const s = stateOf(p, no); return !!(s && s.done); }
@@ -839,8 +862,7 @@ function bindApp() {
     const k = "ph:" + d.dataset.phase; d.open ? S.open.add(k) : S.open.delete(k);
   });
   $$("[data-toggle]").forEach((h) => h.onclick = () => {
-    const k = S.pid + ":" + h.dataset.toggle;
-    S.open.has(k) ? S.open.delete(k) : S.open.add(k); render();
+    toggleItem(S.pid + ":" + h.dataset.toggle);
   });
   $$("[data-ptab]").forEach((b) => b.onclick = () => {
     $$("[data-ptab]").forEach((x) => x.classList.toggle("on", x === b));
@@ -1138,4 +1160,8 @@ async function act(name, ds, p) {
   if (!S.token) { render(); return; }
   try { await loadData(); S.tab = "sites"; if (S.me && S.me.theme) applyTheme(S.me.theme); } catch (e) { logoutLocal(); }
   render();
+  /* بعد ما الشاشة بانتب، نحمّل تفاصيل البنود في وقت فراغ عشان أول ضغطة تبقى فورية */
+  const warm = () => loadDetail().catch(() => {});
+  if ("requestIdleCallback" in window) requestIdleCallback(warm, { timeout: 4000 });
+  else setTimeout(warm, 2500);
 })();
