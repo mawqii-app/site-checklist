@@ -13,12 +13,44 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="app-v3.css">
+<link rel="stylesheet" href="policy.css">
+<script src="policy.js"></script>
 </head>
 <body>
 <div id="app" class="app"></div>
 <div id="toast" class="toast" hidden></div>
 <script src="data-v3.js"></script>
 <script src="app-v11.js"></script>
+<script>
+/* سياسة التطبيقات: «المظهر» هنا بيحرّك ثيمات التطبيق نفسها.
+   زي الجهاز = فاتح أو غامق حسب إعداد الجهاز، فاتح = ثيم التطبيق الفاتح، غامق = «فحمي غامق».
+   الاختيار بيتحفظ على الجهاز ومع الحساب كمان، فبيفضل بعد الريلود. */
+(function () {
+  var DARK = ["graphite", "midnight", "forest"];
+  var quiet = false;
+  window.__appThemeHook = function (resolved) {
+    if (quiet || typeof window.applyTheme !== "function") return;
+    quiet = true;
+    try {
+      var want = resolved === "dark" ? "graphite" : "teal";
+      window.applyTheme(want);
+      if (window.S && S.token && typeof api === "function") {
+        api("/api/me", "PATCH", { theme: want }).then(function () {
+          if (S.me) S.me.theme = want;
+        }).catch(function () {});
+      }
+    } catch (e) {} finally { quiet = false; }
+  };
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest("[data-themepick]") : null;
+    if (!b || !window.__appPolicy) return;
+    var id = b.getAttribute("data-themepick") || "";
+    quiet = true;
+    try { window.__appPolicy.setTheme(DARK.indexOf(id) >= 0 ? "dark" : "light"); }
+    catch (err) {} finally { quiet = false; }
+  }, true);
+})();
+</script>
 <script>
   if (location.hostname.endsWith("pages.dev") && "serviceWorker" in navigator) {
     window.addEventListener("load", function () {
